@@ -190,7 +190,7 @@ export function GitTerminal() {
         // Focusing would clear text the learner is selecting to copy.
         if (!window.getSelection()?.toString()) inputRef.current?.focus();
       }}
-      className="flex h-full flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white font-mono text-xs text-zinc-800 shadow-2xl transition-colors duration-300 select-none dark:border-[#2e2e33] dark:bg-[#0c0c0e] dark:text-[#d4d4d8]"
+      className="flex h-full cursor-text flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white font-mono text-xs text-zinc-800 shadow-2xl transition-colors duration-300 select-none dark:border-[#2e2e33] dark:bg-[#0c0c0e] dark:text-[#d4d4d8]"
     >
       <div className="relative flex h-9 shrink-0 items-center justify-between border-b border-zinc-200 bg-zinc-100 px-4 transition-colors duration-300 dark:border-[#202024] dark:bg-[#1a1a1e]">
         <div className="z-10 flex gap-1.5">

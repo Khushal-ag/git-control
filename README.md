@@ -111,7 +111,6 @@ Edit **`src/config/site.ts`** for site name, description, URL, and social links.
 - React 19
 - Zustand 5
 - Tailwind CSS v4
-- Framer Motion
 - TypeScript (strict)
 - Vitest (unit tests)
 - ESLint 10 + Prettier + Husky

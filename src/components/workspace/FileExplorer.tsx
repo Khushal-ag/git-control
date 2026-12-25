@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 
-import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
   ArrowLeft,
@@ -79,7 +78,7 @@ function Column({
         </span>
       </div>
       <div className="scrollbar-thin flex-1 scrollbar-thumb-zinc-200 space-y-2 overflow-y-auto pr-0.5 dark:scrollbar-thumb-zinc-800">
-        <AnimatePresence mode="popLayout">{children}</AnimatePresence>
+        {children}
         {count === 0 && (
           <div className="flex h-20 items-center justify-center rounded-xl border border-dashed border-zinc-200 px-2 text-center text-xxs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
             {empty}
@@ -104,10 +103,9 @@ function FileCard({
   children?: React.ReactNode;
 }) {
   return (
-    <motion.div
-      layoutId={`${column}-${path}`}
+    <div
       className={cn(
-        "rounded-xl border p-3",
+        "rounded-xl border p-3 duration-200 fade-in motion-safe:animate-in",
         state === "conflict" ?
           "border-rose-300 bg-rose-50 dark:border-rose-500 dark:bg-rose-950/15"
         : CARD_COLORS[column],
@@ -136,7 +134,7 @@ function FileCard({
         {actions && <div className="flex items-center gap-1">{actions}</div>}
       </div>
       {children}
-    </motion.div>
+    </div>
   );
 }
 
