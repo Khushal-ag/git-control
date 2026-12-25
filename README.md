@@ -6,7 +6,7 @@
 
 [![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org/)
 [![React](https://img.shields.io/badge/React-19-61dafb)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6)](https://www.typescriptlang.org/)
 
 </div>
 
@@ -14,17 +14,26 @@ GitControl is a hands-on learning playground for Git. Run real Git commands in a
 
 ## Features
 
-- **Simulated Git terminal**: `init`, `status`, `add`, `commit`, `branch`, `checkout`/`switch`, `merge`, `rebase`, `cherry-pick`, `stash`, `reset`, `revert`, `reflog`, `log`, plus shell helpers (`echo`, `cat`, `ls`, `touch`, `rm`)
+- **Simulated Git terminal**: `init`, `status`, `add`, `commit`, `branch`, `checkout`/`switch`, `merge`, `rebase`, `cherry-pick`, `stash`, `reset`, `revert`, `restore`, `diff`, `show`, `rm`, `mv`, `reflog`, `log`, plus shell helpers (`echo`, `cat`, `ls`, `touch`, `rm`)
 - **Visual commit graph**: interactive SVG DAG with branch labels, HEAD indicator, and click actions
 - **Three-lane file workspace**: Working Directory → Staging Area → Committed
 - **Guided lessons**: 6 structured courses from Git basics through stash & recovery
 - **Merge conflict UI**: side-by-side ours/theirs resolution
 - **Undo / redo**: full state history with keyboard shortcuts
+- **Saved progress**: lessons and the sandbox are kept in this browser between visits
 - **Dark mode**: persisted theme preference
+
+### Differences from real Git
+
+- Files merge as a whole, so two edits to different lines of one file still conflict
+- `git add` refuses a file that still has conflict markers, to catch a common mistake
+- Rebased and cherry-picked commits get a `(rebased)` or `(cherry-picked)` suffix, so you can spot them
+- `git commit` needs `-m`, because there is no text editor to open
+- No remotes, tags, `clean`, `bisect` or `blame`; pipes are not supported
 
 ## Getting Started
 
-**Prerequisites:** Node.js ≥ 20.20.2 (or use [Bun](https://bun.sh/))
+**Prerequisites:** Node.js ≥ 22.22.1 (or use [Bun](https://bun.sh/))
 
 ```bash
 git clone https://github.com/Khushal-ag/git-control.git
@@ -47,7 +56,7 @@ Open [http://localhost:3000](http://localhost:3000).
 | `lint`        | ESLint + TypeScript type-check     |
 | `type-check`  | TypeScript type-check only         |
 | `fmt`         | Format with Prettier               |
-| `validate`    | lint + fmt:check + build (for CI)  |
+| `validate`    | lint + fmt:check + test + build    |
 
 ## Project Structure
 
@@ -59,6 +68,8 @@ src/
 │   └── workspace/    # CommitGraph, FileExplorer, GitTerminal, LessonPanel, ConflictResolver
 ├── config/           # Site config (SEO, links)
 ├── lib/
+│   ├── command-line.ts # Terminal input parser
+│   ├── graph-layout.ts # Commit graph positions
 │   ├── git-engine.ts # Pure Git simulator (command → state)
 │   └── lessons.ts    # Lesson definitions & objective validators
 ├── store/

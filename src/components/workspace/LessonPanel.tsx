@@ -1,7 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
-
 import {
   ArrowLeft,
   ArrowRight,
@@ -23,6 +21,7 @@ export function LessonPanel() {
     gitState,
     currentLessonId,
     currentStepIndex,
+    furthestStepIndex,
     isObjectiveSolved,
     quizAnsweredIdx,
     stepCommandLog,
@@ -30,53 +29,56 @@ export function LessonPanel() {
     prevStep,
     answerQuiz,
     setTerminalInput,
+    selectLesson,
   } = useGitStore();
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      (
-        window as unknown as { setTerminalInput: (cmd: string) => void }
-      ).setTerminalInput = (cmd: string) => {
-        setTerminalInput(cmd);
-        setTimeout(() => {
-          const el = document.getElementById("terminal-input");
-          if (el) el.focus();
-        }, 50);
-      };
-    }
-  }, [setTerminalInput]);
+  const fillTerminal = (command: string) => {
+    setTerminalInput(command);
+    document.getElementById("terminal-input")?.focus();
+  };
+
+  // Commands inside lesson text are plain HTML buttons marked with data-command.
+  const handleTextClick = (e: React.MouseEvent) => {
+    const command = (e.target as HTMLElement).dataset.command;
+    if (command) fillTerminal(command);
+  };
 
   if (currentLessonId === "sandbox") {
     return (
-      <div className="flex h-full flex-col justify-between border-r border-zinc-200 bg-zinc-50 p-6 text-zinc-600 transition-colors duration-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
+      <div className="flex h-full flex-col justify-between gap-4 overflow-y-auto border-r border-zinc-200 bg-zinc-50 p-6 text-zinc-600 transition-colors duration-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
         <div className="space-y-6">
-          <div className="flex items-center gap-2 text-orange-500">
-            <Award className="size-5" />
-            <h2 className="text-lg font-bold tracking-wider uppercase">
+          <div className="flex items-center gap-2 text-orange-700 dark:text-orange-500">
+            <Award className="size-4" />
+            <p className="text-xs font-bold tracking-wider uppercase">
               Free Play Sandbox
-            </h2>
+            </p>
           </div>
 
+          <h1 className="-mt-4 text-xl font-extrabold text-zinc-800 dark:text-white">
+            Learn Git by doing
+          </h1>
+
           <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800/80 dark:bg-zinc-900/40">
-            <h3 className="mb-3 text-base font-bold text-zinc-800 dark:text-zinc-100">
+            <h2 className="mb-3 text-base font-bold text-zinc-800 dark:text-zinc-100">
               Welcome to Sandbox Mode!
-            </h3>
+            </h2>
             <p className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
               You are in a fully interactive, unguided sandbox. You have full
               freedom to build any Git repository history.
             </p>
-            <h4 className="mt-4 mb-2 text-xs font-semibold tracking-wider text-zinc-700 uppercase dark:text-zinc-300">
+            <h3 className="mt-4 mb-2 text-xs font-semibold tracking-wider text-zinc-700 uppercase dark:text-zinc-300">
               Suggested actions to try:
-            </h4>
+            </h3>
             <ul className="list-inside list-disc space-y-2 text-xs text-zinc-600 dark:text-zinc-400">
               <li>
                 Type{" "}
-                <code
-                  onClick={() => setTerminalInput("git init")}
-                  className="inline-block cursor-pointer rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono whitespace-nowrap text-orange-600 transition-colors hover:bg-orange-50 hover:text-orange-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-orange-400 dark:hover:bg-orange-950/20"
+                <button
+                  type="button"
+                  onClick={() => fillTerminal("git init")}
+                  className="inline-block cursor-pointer rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono whitespace-nowrap text-orange-700 transition-colors hover:bg-orange-50 hover:text-orange-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-orange-400 dark:hover:bg-orange-950/20"
                 >
                   git init
-                </code>{" "}
+                </button>{" "}
                 to initialize a repository.
               </li>
               <li>
@@ -84,34 +86,35 @@ export function LessonPanel() {
               </li>
               <li>
                 Stage changes using{" "}
-                <code
-                  onClick={() => setTerminalInput("git add .")}
-                  className="inline-block cursor-pointer rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono whitespace-nowrap text-orange-600 transition-colors hover:bg-orange-50 hover:text-orange-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-orange-400 dark:hover:bg-orange-950/20"
+                <button
+                  type="button"
+                  onClick={() => fillTerminal("git add .")}
+                  className="inline-block cursor-pointer rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono whitespace-nowrap text-orange-700 transition-colors hover:bg-orange-50 hover:text-orange-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-orange-400 dark:hover:bg-orange-950/20"
                 >
                   git add .
-                </code>
+                </button>
                 .
               </li>
               <li>
                 Make commits using{" "}
-                <code
-                  onClick={() =>
-                    setTerminalInput('git commit -m "initial commit"')
-                  }
-                  className="inline-block cursor-pointer rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono whitespace-nowrap text-orange-600 transition-colors hover:bg-orange-50 hover:text-orange-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-orange-400 dark:hover:bg-orange-950/20"
+                <button
+                  type="button"
+                  onClick={() => fillTerminal('git commit -m "initial commit"')}
+                  className="inline-block cursor-pointer rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono whitespace-nowrap text-orange-700 transition-colors hover:bg-orange-50 hover:text-orange-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-orange-400 dark:hover:bg-orange-950/20"
                 >
                   git commit -m "initial commit"
-                </code>
+                </button>
                 .
               </li>
               <li>
                 Create branch paths using{" "}
-                <code
-                  onClick={() => setTerminalInput("git branch dev")}
-                  className="inline-block cursor-pointer rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono whitespace-nowrap text-orange-600 transition-colors hover:bg-orange-50 hover:text-orange-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-orange-400 dark:hover:bg-orange-950/20"
+                <button
+                  type="button"
+                  onClick={() => fillTerminal("git branch dev")}
+                  className="inline-block cursor-pointer rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono whitespace-nowrap text-orange-700 transition-colors hover:bg-orange-50 hover:text-orange-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-orange-400 dark:hover:bg-orange-950/20"
                 >
                   git branch dev
-                </code>
+                </button>
                 .
               </li>
               <li>Perform merges, rebases, and explore cherry-picks!</li>
@@ -119,10 +122,27 @@ export function LessonPanel() {
           </div>
         </div>
 
-        <div className="rounded-lg border border-zinc-200 bg-white p-4 text-center text-xs text-zinc-500 shadow-xxs dark:border-zinc-800/50 dark:bg-zinc-900/20 dark:text-zinc-500">
-          Tip: You can select a structured lesson from the top navigation
-          dropdown at any time!
-        </div>
+        <section aria-labelledby="guided-lessons">
+          <h2
+            id="guided-lessons"
+            className="mb-2 text-xs font-semibold tracking-wider text-zinc-700 uppercase dark:text-zinc-300"
+          >
+            Guided Git lessons
+          </h2>
+          <ul className="space-y-1">
+            {lessons.map((lesson) => (
+              <li key={lesson.id}>
+                <button
+                  type="button"
+                  onClick={() => selectLesson(lesson.id)}
+                  className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-left text-xs font-semibold text-zinc-700 transition hover:bg-orange-50 hover:text-orange-700 dark:border-zinc-800 dark:bg-zinc-900/40 dark:text-zinc-300 dark:hover:bg-orange-950/20 dark:hover:text-orange-400"
+                >
+                  {lesson.title}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
     );
   }
@@ -172,7 +192,7 @@ export function LessonPanel() {
     <div className="flex h-full flex-col justify-between overflow-x-hidden border-r border-zinc-200 bg-zinc-50 p-6 text-zinc-600 transition-colors duration-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
       <div className="space-y-5 overflow-x-hidden overflow-y-auto pr-1">
         <div className="flex items-center justify-between">
-          <span className="rounded border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-semibold text-orange-600 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400">
+          <span className="rounded border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-semibold text-orange-700 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400">
             {lesson.category}
           </span>
           <span className="text-xs font-medium text-zinc-500">
@@ -181,15 +201,17 @@ export function LessonPanel() {
         </div>
 
         <div>
-          <h2 className="text-base font-bold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
+          <h1 className="text-base font-bold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
             {lesson.title}
-          </h2>
-          <h3 className="mt-1 text-xl font-extrabold text-zinc-800 dark:text-white">
+          </h1>
+          <h2 className="mt-1 text-xl font-extrabold text-zinc-800 dark:text-white">
             {step.title}
-          </h3>
+          </h2>
         </div>
 
-        <div className="space-y-3 pt-2">{renderMarkdown(step.explanation)}</div>
+        <div className="space-y-3 pt-2" onClick={handleTextClick}>
+          {renderMarkdown(step.explanation)}
+        </div>
 
         {step.objective && (
           <div
@@ -205,7 +227,7 @@ export function LessonPanel() {
                 <span>Target Objective</span>
               </div>
               {isObjectiveSolved ?
-                <span className="flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                <span className="flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                   <CheckCircle className="size-3.5" /> Solved
                 </span>
               : <span className="text-xs font-medium text-amber-500">
@@ -237,7 +259,7 @@ export function LessonPanel() {
                 return (
                   <div className="mt-3 space-y-1.5">
                     {commands.length > 1 && (
-                      <p className="text-xxs font-semibold text-zinc-400 dark:text-zinc-500">
+                      <p className="text-xxs font-semibold text-zinc-500 dark:text-zinc-400">
                         This step needs {commands.length} commands, in order.{" "}
                         {doneCount} of {commands.length} done:
                       </p>
@@ -247,7 +269,8 @@ export function LessonPanel() {
                       return (
                         <button
                           key={idx}
-                          onClick={() => setTerminalInput(cmd)}
+                          type="button"
+                          onClick={() => fillTerminal(cmd)}
                           className={`flex w-full cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs font-medium transition active:scale-95 ${
                             isDone ?
                               "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/25 dark:bg-emerald-950/20 dark:text-emerald-400 dark:hover:bg-emerald-950/35"
@@ -255,7 +278,7 @@ export function LessonPanel() {
                           }`}
                         >
                           {isDone ?
-                            <Check className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <Check className="size-3 shrink-0 text-emerald-700 dark:text-emerald-400" />
                           : <Play className="size-3 shrink-0 text-orange-500" />
                           }
                           <span
@@ -265,7 +288,7 @@ export function LessonPanel() {
                           </span>
                           {commands.length > 1 && (
                             <span
-                              className={`ml-auto shrink-0 rounded px-1.5 py-0.5 text-xxxxs font-bold ${
+                              className={`ml-auto shrink-0 rounded px-1.5 py-0.5 text-xxs font-bold ${
                                 isDone ?
                                   "bg-emerald-200/60 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400"
                                 : "bg-zinc-200 text-zinc-500 dark:bg-zinc-700 dark:text-zinc-400"
@@ -297,7 +320,7 @@ export function LessonPanel() {
                 <span>Quiz Objective</span>
               </div>
               {isObjectiveSolved ?
-                <span className="flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                <span className="flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                   <CheckCircle className="size-3.5" /> Solved
                 </span>
               : <span className="text-xs font-medium text-amber-500">
@@ -305,9 +328,9 @@ export function LessonPanel() {
                 </span>
               }
             </div>
-            <h4 className="mb-3 text-sm font-bold text-zinc-800 dark:text-zinc-100">
+            <h3 className="mb-3 text-sm font-bold text-zinc-800 dark:text-zinc-100">
               {step.quiz.question}
-            </h4>
+            </h3>
             <div className="space-y-2">
               {step.quiz.options.map((opt, idx) => {
                 const isSelected = quizAnsweredIdx === idx;
@@ -318,13 +341,13 @@ export function LessonPanel() {
                   "border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/50 dark:hover:bg-zinc-800 dark:text-zinc-300 cursor-pointer";
                 if (isSolved && isCorrect) {
                   btnStyle =
-                    "border-emerald-500/30 bg-emerald-50 text-emerald-600 font-medium dark:bg-emerald-950/25 dark:text-emerald-400";
+                    "border-emerald-500/30 bg-emerald-50 text-emerald-700 font-medium dark:bg-emerald-950/25 dark:text-emerald-400";
                 } else if (isSelected && !isCorrect) {
                   btnStyle =
-                    "border-rose-500/30 bg-rose-50 text-rose-600 dark:bg-rose-950/25 dark:text-rose-400";
+                    "border-rose-500/30 bg-rose-50 text-rose-700 dark:bg-rose-950/25 dark:text-rose-400";
                 } else if (isSolved) {
                   btnStyle =
-                    "border-zinc-100 bg-zinc-50 text-zinc-400 opacity-60 dark:border-zinc-800/60 dark:bg-zinc-900/20 dark:text-zinc-500 cursor-not-allowed";
+                    "border-zinc-100 bg-zinc-50 text-zinc-400 opacity-60 dark:border-zinc-800/60 dark:bg-zinc-900/20 dark:text-zinc-400 cursor-not-allowed";
                 }
 
                 return (
@@ -357,12 +380,13 @@ export function LessonPanel() {
         const isBackDisabled = currentStepIndex === 0;
         const isNextClickable =
           isObjectiveSolved ||
+          currentStepIndex < furthestStepIndex ||
           (step.objective === undefined && step.quiz === undefined);
 
         const backBtnClass =
           isBackDisabled ?
-            "border border-zinc-200 bg-zinc-50 text-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-600 opacity-40 cursor-not-allowed"
-          : "border border-orange-500/20 bg-orange-500/5 text-orange-600 hover:bg-orange-500/10 active:scale-95 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20 cursor-pointer";
+            "border border-zinc-200 bg-zinc-50 text-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 opacity-40 cursor-not-allowed"
+          : "border border-orange-500/20 bg-orange-500/5 text-orange-700 hover:bg-orange-500/10 active:scale-95 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20 cursor-pointer";
 
         const nextBtnText =
           isLastStep ?
@@ -377,8 +401,8 @@ export function LessonPanel() {
               "bg-linear-to-r from-emerald-500 to-teal-600 text-white font-bold hover:from-emerald-600 hover:to-teal-700 hover:shadow-lg hover:shadow-emerald-500/20 transition-all duration-200 active:scale-98 cursor-pointer"
             : isObjectiveSolved ?
               "bg-linear-to-r from-orange-500 to-rose-600 text-white font-bold hover:from-orange-600 hover:to-rose-700 hover:shadow-lg hover:shadow-orange-500/20 transition-all duration-200 active:scale-98 cursor-pointer"
-            : "bg-orange-500 text-white font-bold hover:bg-orange-600 transition-all duration-200 active:scale-98 shadow-md shadow-orange-500/15 cursor-pointer"
-          : "border border-zinc-200 bg-zinc-100 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-600 cursor-not-allowed opacity-50";
+            : "bg-orange-700 text-white font-bold hover:bg-orange-800 transition-all duration-200 active:scale-98 shadow-md shadow-orange-500/15 cursor-pointer"
+          : "border border-zinc-200 bg-zinc-100 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400 cursor-not-allowed opacity-50";
 
         return (
           <div className="mt-4 flex items-center justify-between border-t border-zinc-200 pt-4 dark:border-zinc-800/80">

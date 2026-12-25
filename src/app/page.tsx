@@ -8,37 +8,45 @@ import { ConflictResolver } from "@/components/workspace/ConflictResolver";
 import { FileExplorer } from "@/components/workspace/FileExplorer";
 import { GitTerminal } from "@/components/workspace/GitTerminal";
 import { LessonPanel } from "@/components/workspace/LessonPanel";
-import { useGitStore } from "@/store/git-store";
+import { STORAGE_KEY, useGitStore } from "@/store/git-store";
 
 export default function App() {
-  const { undo, redo, theme } = useGitStore();
+  const { undo, redo } = useGitStore();
 
   useEffect(() => {
-    const savedTheme = localStorage.getItem("theme") as "dark" | "light" | null;
-    if (savedTheme) {
-      useGitStore.setState({ theme: savedTheme });
-    }
+    void useGitStore.persist.rehydrate();
+    // The inline script in the layout already applied the saved theme.
+    useGitStore.setState({
+      theme:
+        document.documentElement.classList.contains("dark") ? "dark" : "light",
+    });
   }, []);
 
   useEffect(() => {
-    if (theme === "dark") {
-      document.documentElement.classList.add("dark");
-    } else {
-      document.documentElement.classList.remove("dark");
-    }
-  }, [theme]);
+    // Follow changes from other tabs, so a stale tab never overwrites newer work.
+    const handleStorage = async (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY || !e.newValue) return;
+      await useGitStore.persist.rehydrate();
+      useGitStore.setState({ historyStack: [], redoStack: [] });
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "z") {
-        e.preventDefault();
-        undo();
-      }
+      if (!e.ctrlKey && !e.metaKey) return;
+      const key = e.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
 
-      if ((e.ctrlKey || e.metaKey) && e.key === "y") {
-        e.preventDefault();
-        redo();
-      }
+      // Leave normal text undo alone while someone is typing or in a dialog.
+      const field = e.target as HTMLInputElement;
+      const isTyping = /^(INPUT|TEXTAREA)$/.test(field.tagName) && field.value;
+      if (isTyping || document.querySelector("dialog[open]")) return;
+
+      e.preventDefault();
+      if (key === "y" || e.shiftKey) redo();
+      else undo();
     };
 
     window.addEventListener("keydown", handleKeyDown);
@@ -46,7 +54,7 @@ export default function App() {
   }, [undo, redo]);
 
   return (
-    <main className="relative flex h-dvh max-h-dvh flex-col overflow-hidden bg-zinc-50 text-zinc-900 transition-colors duration-300 select-none dark:bg-zinc-950 dark:text-zinc-100">
+    <main className="relative flex h-dvh max-h-dvh flex-col overflow-hidden bg-zinc-50 text-zinc-900 transition-colors duration-300 dark:bg-zinc-950 dark:text-zinc-100">
       <div
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(37,99,235,0.03),transparent_60%)] dark:bg-[radial-gradient(circle_at_center,rgba(37,99,235,0.05),transparent_60%)]"
         aria-hidden
@@ -59,21 +67,21 @@ export default function App() {
           <LessonPanel />
         </div>
 
-        <div className="flex h-auto min-w-0 flex-1 flex-col gap-4 p-4 lg:h-full">
-          <div className="h-60 shrink-0 lg:h-70">
+        <div className="flex h-auto min-w-0 flex-1 flex-col gap-4 p-4 lg:h-full lg:overflow-y-auto">
+          <div className="h-60 shrink-0 lg:h-[28%] lg:min-h-40">
             <CommitGraph />
           </div>
 
-          <div className="min-h-45 flex-1 lg:min-h-0">
+          <div className="h-75 shrink-0 lg:h-auto lg:min-h-36 lg:flex-1">
             <FileExplorer />
           </div>
 
-          <div className="flex h-[300px] shrink-0 flex-col gap-4 lg:h-[260px] lg:flex-row">
-            <div className="h-full min-w-0 flex-1">
+          <div className="flex shrink-0 flex-col gap-4 lg:h-[30%] lg:min-h-44 lg:flex-row">
+            <div className="h-75 min-w-0 lg:h-full lg:flex-1">
               <GitTerminal />
             </div>
 
-            <div className="h-full min-h-0 w-full shrink-0 overflow-hidden lg:w-[320px]">
+            <div className="h-75 w-full shrink-0 lg:h-full lg:w-[320px]">
               <ConflictResolver />
             </div>
           </div>

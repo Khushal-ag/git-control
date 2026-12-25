@@ -4,19 +4,47 @@ import "@/styles/globals.css";
 
 import { siteConfig } from "@/config/site";
 import * as fonts from "@/lib/fonts";
+import { lessons } from "@/lib/lessons";
 import { cn } from "@/lib/utils";
+
+const author = {
+  "@type": "Person",
+  name: siteConfig.creator,
+  url: siteConfig.authors[0]?.url,
+};
 
 const jsonLd = {
   "@context": "https://schema.org",
-  "@type": "WebSite",
-  name: siteConfig.name,
-  description: siteConfig.description,
-  url: siteConfig.url,
-  publisher: {
-    "@type": "Person",
-    name: siteConfig.creator,
-    url: siteConfig.authors[0]?.url,
-  },
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": `${siteConfig.url}/#website`,
+      name: siteConfig.name,
+      url: siteConfig.url,
+      inLanguage: "en",
+      publisher: author,
+    },
+    {
+      "@type": ["WebApplication", "LearningResource"],
+      "@id": `${siteConfig.url}/#app`,
+      name: siteConfig.name,
+      description: siteConfig.description,
+      url: siteConfig.url,
+      image: `${siteConfig.url}/icon.png`,
+      isPartOf: { "@id": `${siteConfig.url}/#website` },
+      author,
+      inLanguage: "en",
+      applicationCategory: "EducationalApplication",
+      operatingSystem: "Any",
+      browserRequirements: "Requires JavaScript",
+      isAccessibleForFree: true,
+      offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
+      educationalLevel: "Beginner",
+      learningResourceType: "Interactive tutorial",
+      // Lesson titles are numbered for the menu ("1. The Git Basics").
+      teaches: lessons.map((lesson) => lesson.title.replace(/^\d+\. /, "")),
+    },
+  ],
 };
 
 export default function RootLayout({
@@ -26,6 +54,14 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* Runs before first paint, so a saved dark theme never flashes light. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{if(localStorage.getItem("theme")==="dark")document.documentElement.classList.add("dark")}catch{}`,
+          }}
+        />
+      </head>
       <body
         className={cn(
           ...Object.values(fonts).map((font) => font.variable),
@@ -34,7 +70,9 @@ export default function RootLayout({
       >
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
+          }}
         />
         {children}
       </body>
@@ -57,7 +95,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.url),
   title: {
-    default: siteConfig.name,
+    default: siteConfig.title,
     template: `%s | ${siteConfig.name}`,
   },
   description: siteConfig.description,
@@ -65,7 +103,7 @@ export const metadata: Metadata = {
   authors: siteConfig.authors,
   creator: siteConfig.creator,
   publisher: siteConfig.publisher,
-  applicationName: siteConfig.shortName,
+  applicationName: siteConfig.name,
   referrer: "origin-when-cross-origin",
   alternates: {
     canonical: "/",
@@ -82,21 +120,13 @@ export const metadata: Metadata = {
     type: "website",
     locale: "en_US",
     url: siteConfig.url,
-    title: siteConfig.name,
+    title: siteConfig.title,
     description: siteConfig.description,
     siteName: siteConfig.name,
-    images: [
-      {
-        url: siteConfig.ogImage,
-        width: 1200,
-        height: 630,
-        alt: siteConfig.name,
-      },
-    ],
   },
   twitter: {
     card: "summary_large_image",
-    title: siteConfig.name,
+    title: siteConfig.title,
     description: siteConfig.description,
     site: siteConfig.twitter.site,
     creator: siteConfig.twitter.handle,
@@ -109,5 +139,5 @@ export const metadata: Metadata = {
     apple: [{ url: "/icon.png" }],
   },
   manifest: "/site.webmanifest",
-  category: "technology",
+  category: "education",
 };

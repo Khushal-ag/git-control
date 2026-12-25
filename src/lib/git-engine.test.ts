@@ -386,6 +386,16 @@ describe("sandbox quality", () => {
   });
 });
 
+describe("git log", () => {
+  it("colours the commit line once, without nested colour codes", () => {
+    const state = run(repoWithInitialCommit(), "git branch dev").nextState;
+    const { output } = run(state, "git log");
+    expect(output[0]).toBe(
+      `\u001b[33mcommit ${state.branches.main!.commitId} (HEAD -> main, dev)\u001b[m`,
+    );
+  });
+});
+
 describe("shell helpers", () => {
   it("supports echo redirection and cat", () => {
     let state = createInitialState();
@@ -398,5 +408,182 @@ describe("shell helpers", () => {
   it("chains are handled by the store, but individual commands run", () => {
     const state = run(createInitialState(), "git init").nextState;
     expect(state.initialized).toBe(true);
+  });
+});
+
+/** Deep-freeze so any in-place mutation inside the engine throws. */
+function freeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    Object.values(value).forEach(freeze);
+  }
+  return value;
+}
+
+const play = (...commands: string[]) =>
+  commands.reduce(({ nextState }, command) => run(freeze(nextState), command), {
+    nextState: createInitialState(),
+    output: [],
+  } as ReturnType<typeof run>);
+
+const headOf = (state: GitState) =>
+  state.commits[state.branches[state.currentBranch ?? ""]?.commitId ?? ""];
+
+// The merge, rebase, pick, reset and stash outcomes here were compared with real Git.
+describe("behaves like real Git", () => {
+  const start = ["git init", "git add .", "git commit -m init"];
+  const diverged = [
+    ...start,
+    "git switch -c dev",
+    "echo A > index.js",
+    'git commit -am "dev work"',
+    "git switch main",
+  ];
+  const clashing = [...diverged, "echo B > index.js", 'git commit -am "main"'];
+
+  it.each([
+    ["merge", "git merge dev"],
+    ["cherry-pick", "git cherry-pick dev"],
+    ["rebase", "git rebase dev"],
+    ["revert", "git revert HEAD"],
+    ["reset --hard", "git reset --hard HEAD~1"],
+  ])("%s keeps untracked files", (_, command) => {
+    const { nextState, error } = play(
+      ...diverged,
+      "echo docs > README.md",
+      "git commit -am docs",
+      "echo mine > notes.txt",
+      command,
+    );
+    expect(error).toBeFalsy();
+    expect(nextState.workingDirectory["notes.txt"]?.content).toBe("mine");
+  });
+
+  it("refuses a merge that would overwrite uncommitted work", () => {
+    const { nextState, error } = play(
+      ...diverged,
+      "echo unsaved > index.js",
+      "git merge dev",
+    );
+    expect(error).toBe(true);
+    expect(nextState.workingDirectory["index.js"]?.content).toBe("unsaved");
+  });
+
+  it("pauses cherry-pick and rebase on conflicts, then continues or aborts", () => {
+    const picked = play(...clashing, "git cherry-pick dev");
+    expect(picked.error).toBe(true);
+    expect(Object.keys(picked.nextState.conflicts)).toEqual(["index.js"]);
+
+    const aborted = play(...clashing, "git rebase dev", "git rebase --abort");
+    expect(aborted.nextState.currentBranch).toBe("main");
+    expect(aborted.nextState.workingDirectory["index.js"]?.content).toBe("B");
+
+    const rebased = play(
+      ...clashing,
+      "git rebase dev",
+      "echo AB > index.js",
+      "git add index.js",
+      "git rebase --continue",
+    ).nextState;
+    expect(rebased.currentBranch).toBe("main");
+    expect(headOf(rebased)?.files["index.js"]).toBe("AB");
+    expect(headOf(rebased)?.parentIds).toEqual([
+      rebased.branches.dev!.commitId,
+    ]);
+  });
+
+  it("can still abort a rebase after a hard reset", () => {
+    const { nextState } = play(
+      ...clashing,
+      "git rebase dev",
+      "git reset --hard",
+      "git rebase --abort",
+    );
+    expect(nextState.currentBranch).toBe("main");
+    expect(nextState.workingDirectory["index.js"]?.content).toBe("B");
+  });
+
+  it("keeps staged changes when creating a branch", () => {
+    const { nextState } = play(
+      ...start,
+      "echo x > index.js",
+      "git add .",
+      "git checkout -b dev",
+    );
+    expect(nextState.stagingArea["index.js"]).toBe("x");
+  });
+
+  it("understands branch, commit, add and stash options", () => {
+    const renamed = play(...start, "git branch old", "git branch -D old");
+    expect(Object.keys(renamed.nextState.branches)).toEqual(["main"]);
+
+    const amended = play(...start, "git commit --amend -m better").nextState;
+    expect(headOf(amended)?.message).toBe("better");
+    expect(headOf(amended)?.parentIds).toEqual([]);
+
+    const added = play(...start, "touch a b c", "git add a b").nextState;
+    expect(Object.keys(added.stagingArea)).toEqual(
+      expect.arrayContaining(["a", "b"]),
+    );
+    expect(added.stagingArea["c"]).toBeUndefined();
+
+    const popped = play(
+      ...start,
+      "echo 1 > index.js",
+      "git stash",
+      "echo 2 > index.js",
+      "git stash",
+      "git stash pop stash@{1}",
+    ).nextState;
+    expect(popped.workingDirectory["index.js"]?.content).toBe("1");
+    expect(popped.stash).toHaveLength(1);
+  });
+
+  it.each(["HEAD~1", "HEAD^", "HEAD@{1}"])("resolves %s", (revision) => {
+    const { nextState, error } = play(
+      ...start,
+      "git commit --allow-empty -m second",
+      `git reset --hard ${revision}`,
+    );
+    expect(error).toBeFalsy();
+    expect(headOf(nextState)?.message).toBe("init");
+  });
+
+  it.each([
+    "git branch --bogus",
+    "git checkout constructor",
+    "cat constructor",
+    "git add toString",
+    "echo x > __proto__",
+    "echo x > ../outside",
+    'git commit -m "unclosed',
+    "git show nope",
+    "git cherry-pick <commit-hash>",
+  ])("rejects %s without changing anything", (command) => {
+    const before = play(...start).nextState;
+    const { nextState, error } = run(before, command);
+    expect(error).toBe(true);
+    expect(nextState).toBe(before);
+  });
+});
+
+// Real Git lets conflict markers be staged; refusing is a deliberate teaching aid.
+describe("differs from real Git on purpose", () => {
+  it("does not let conflict markers be staged or committed by accident", () => {
+    const { nextState, error } = play(
+      "git init",
+      "git add .",
+      "git commit -m init",
+      "git switch -c dev",
+      "echo A > index.js",
+      "git commit -am dev",
+      "git switch main",
+      "echo B > index.js",
+      "git commit -am main",
+      "git merge dev",
+      "git add .",
+    );
+    expect(error).toBe(true);
+    expect(run(nextState, "git commit -m oops").error).toBe(true);
   });
 });

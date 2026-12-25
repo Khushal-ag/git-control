@@ -18,10 +18,17 @@ describe("parseInlineStyles", () => {
     expect(stripHtml(html)).toBe("run echo *star* please");
   });
 
+  it("only makes real commands clickable, with quotes escaped", () => {
+    expect(parseInlineStyles("the `main` branch")).not.toContain("<button");
+    expect(parseInlineStyles('`git commit -m "hi"`')).toContain(
+      'data-command="git commit -m &quot;hi&quot;"',
+    );
+  });
+
   it("handles italic wrapping a parenthetical with nested code", () => {
     const html = parseInlineStyles("*(or `git switch feature/login`)*");
     expect(html).toContain("<em");
-    expect(html).toContain("<code");
+    expect(html).toContain('data-command="git switch feature/login"');
     expect(stripHtml(html)).toBe("(or git switch feature/login)");
   });
 });

@@ -7,6 +7,7 @@ import { AlertTriangle, RotateCcw } from "lucide-react";
 
 import { ThemeSync } from "@/components/theme-sync";
 import { siteConfig } from "@/config/site";
+import { useGitStore } from "@/store/git-store";
 
 export default function ErrorBoundary({
   error,
@@ -24,7 +25,7 @@ export default function ErrorBoundary({
       <ThemeSync />
       <Image
         src="/icon.png"
-        alt={siteConfig.shortName}
+        alt={siteConfig.name}
         width={48}
         height={48}
         className="rounded-xl shadow-md shadow-orange-500/10"
@@ -39,9 +40,9 @@ export default function ErrorBoundary({
           The workspace hit a snag
         </h1>
         <p className="mx-auto max-w-sm text-sm text-zinc-500 dark:text-zinc-400">
-          Something crashed while rendering. Your repository only lives in this
-          browser tab, so reloading is the fastest way back. You&apos;ll just
-          lose the current sandbox/lesson progress.
+          Something crashed while rendering. Try again first. If that keeps
+          failing, reset the workspace, which erases your saved repositories and
+          lesson progress in this browser.
         </p>
         {error.message && (
           <p className="mx-auto max-w-sm truncate rounded border border-zinc-200 bg-zinc-100 px-2 py-1 font-mono text-xxs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
@@ -59,12 +60,14 @@ export default function ErrorBoundary({
         </button>
         <button
           onClick={() => {
+            // Saved data may be what crashed, so reloading alone could loop.
+            void useGitStore.persist.clearStorage();
             window.location.href = "/";
           }}
           className="flex items-center gap-2 rounded-lg bg-orange-500 px-4 py-2 text-sm font-bold text-white transition hover:bg-orange-600 active:scale-95"
         >
           <RotateCcw className="size-4" />
-          Reload Workspace
+          Reset Workspace
         </button>
       </div>
     </main>

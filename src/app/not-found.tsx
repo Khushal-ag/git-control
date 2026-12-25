@@ -18,7 +18,7 @@ export default function NotFound() {
       <ThemeSync />
       <Image
         src="/icon.png"
-        alt={siteConfig.shortName}
+        alt={siteConfig.name}
         width={48}
         height={48}
         className="rounded-xl shadow-md shadow-orange-500/10"
@@ -41,7 +41,7 @@ export default function NotFound() {
         className="flex items-center gap-2 rounded-lg bg-orange-500 px-4 py-2 text-sm font-bold text-white transition hover:bg-orange-600 active:scale-95"
       >
         <Home className="size-4" />
-        Back to {siteConfig.shortName}
+        Back to {siteConfig.name}
       </Link>
     </main>
   );

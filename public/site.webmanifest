@@ -1,17 +1,21 @@
 {
-  "name": "Git Visualizer & Playground",
-  "short_name": "Git Visualizer",
-  "description": "An interactive simulator that visualizes Git concepts through live actions, animations, and a simulated terminal.",
+  "name": "GitControl: Learn Git",
+  "short_name": "GitControl",
+  "description": "Learn Git by doing. Type commands in a simulated terminal and watch the commit graph change. Six free lessons, from first commit to rebase. No sign-up.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#000000",
   "theme_color": "#000000",
-  "orientation": "portrait-primary",
   "icons": [
     {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
       "src": "/favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
+      "sizes": "48x48",
       "type": "image/x-icon"
     }
   ]

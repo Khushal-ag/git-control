@@ -8,9 +8,9 @@ import {
   getRootCommitId,
   resolveCommandTemplate,
 } from "@/lib/command-templates";
-import { createInitialState, executeGitCommand } from "@/lib/git-engine";
+import { executeGitCommand } from "@/lib/git-engine";
 import { parseInlineStyles, stripHtml } from "@/lib/lesson-markdown";
-import { lessons } from "@/lib/lessons";
+import { createLessonState, lessons } from "@/lib/lessons";
 
 function run(state: GitState, command: string, allowError = false) {
   const result = executeGitCommand(command, state);
@@ -31,55 +31,7 @@ function runAll(
   return commands.reduce((s, cmd) => run(s, cmd, allowError), state);
 }
 
-function seedLesson(lessonId: string): GitState {
-  const initialRepo = createInitialState();
-
-  if (lessonId === "basics") {
-    initialRepo.workingDirectory = {};
-    return initialRepo;
-  }
-
-  if (
-    lessonId === "branching" ||
-    lessonId === "merging" ||
-    lessonId === "rebase" ||
-    lessonId === "recovery" ||
-    lessonId === "stash"
-  ) {
-    const seedCommitId = "a1b2c3d";
-    initialRepo.initialized = true;
-    initialRepo.currentBranch = "main";
-    initialRepo.HEAD = "main";
-    initialRepo.branches = {
-      main: { name: "main", commitId: seedCommitId },
-    };
-    initialRepo.commits = {
-      [seedCommitId]: {
-        id: seedCommitId,
-        parentIds: [],
-        message: "Initial commit",
-        author: "learner@git-control.dev",
-        timestamp: Date.now() - 60000,
-        files: {
-          "README.md":
-            "# Git Sandbox\nWelcome to your interactive visual workspace. Try running some commands!",
-          "index.js": "console.log('Hello, Git!');",
-        },
-      },
-    };
-    if (initialRepo.workingDirectory["README.md"]) {
-      initialRepo.workingDirectory["README.md"].state = "committed";
-    }
-    if (initialRepo.workingDirectory["index.js"]) {
-      initialRepo.workingDirectory["index.js"].state = "committed";
-    }
-    initialRepo.stagingArea = {
-      ...initialRepo.commits[seedCommitId]!.files,
-    };
-  }
-
-  return initialRepo;
-}
+const seedLesson = createLessonState;
 
 function getInitialCommitId(state: GitState): string {
   const id = getRootCommitId(state);
@@ -684,14 +636,9 @@ describe("lesson flow edge cases", () => {
     expect(state.commits[mainBefore]!.files["feature.js"]).toBeUndefined();
     expect(state.commits[mainBefore]!.files["README.md"]).toBe("updated docs");
 
-    const onFeature = run(state, `git cherry-pick ${orphan}`);
-    const featureNewTip = onFeature.branches["feature/rebase"]!.commitId!;
-    expect(onFeature.commits[featureNewTip]!.files["feature.js"]).toBe(
-      "login feature",
-    );
-    expect(onFeature.commits[featureNewTip]!.files["README.md"]).toBe(
-      "updated docs",
-    );
+    // The rebased branch already contains this change, so Git refuses the pick.
+    const onFeature = run(state, `git cherry-pick ${orphan}`, true);
+    expect(onFeature.branches["feature/rebase"]!.commitId).toBe(featureTip);
 
     state = run(state, "git checkout main");
     state = run(state, `git cherry-pick ${orphan}`);
@@ -711,7 +658,7 @@ describe("lesson flow edge cases", () => {
     const orphan = findOrphanCommit(state)!;
 
     expect(step.objective!.validate(state)).toBe(false);
-    state = run(state, `git cherry-pick ${orphan}`);
+    state = run(state, `git cherry-pick ${orphan}`, true);
     expect(step.objective!.validate(state)).toBe(false);
 
     state = seedLesson("rebase");

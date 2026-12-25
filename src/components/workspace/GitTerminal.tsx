@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { CornerDownLeft, Sparkles } from "lucide-react";
 
+import { terminalLineToHtml } from "@/lib/terminal-html";
 import { useGitStore } from "@/store/git-store";
 
 const SUGGESTIONS = [
@@ -11,20 +12,34 @@ const SUGGESTIONS = [
   "git status",
   "git add .",
   "git add index.js",
+  "git diff",
+  "git diff --staged",
   'git commit -m "',
+  'git commit --amend -m "',
   "git branch ",
+  "git branch -d ",
   "git checkout ",
   "git switch ",
+  "git switch -c ",
   "git merge ",
+  "git merge --abort",
   "git rebase ",
+  "git rebase --continue",
+  "git rebase --abort",
   "git cherry-pick ",
   "git stash",
   "git stash pop",
   "git reset --hard ",
   "git reset --soft ",
   "git revert ",
+  "git restore ",
+  "git restore --staged ",
+  "git show",
   "git log",
+  "git log --oneline",
+  "git log --oneline --all",
   "git reflog",
+  "help",
   "clear",
   "ls",
   "cat index.js",
@@ -42,8 +57,7 @@ export function GitTerminal() {
   } = useGitStore();
 
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [selSuggestionIdx, setSelSuggestionIdx] = useState(0);
+  const [dismissedInput, setDismissedInput] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -54,19 +68,19 @@ export function GitTerminal() {
     }
   }, [terminalLogs]);
 
-  useEffect(() => {
-    const trimmed = terminalInput.trim();
-    if (!trimmed) {
-      setSuggestions([]);
-      return;
-    }
+  const typed = terminalInput.trimStart().toLowerCase();
+  const suggestions =
+    !typed || terminalInput === dismissedInput ?
+      []
+    : SUGGESTIONS.filter(
+        (s) => s.toLowerCase().startsWith(typed) && s !== terminalInput,
+      ).slice(0, 5);
 
-    const matches = SUGGESTIONS.filter(
-      (s) => s.toLowerCase().startsWith(trimmed.toLowerCase()) && s !== trimmed,
-    );
-    setSuggestions(matches.slice(0, 5));
-    setSelSuggestionIdx(0);
-  }, [terminalInput]);
+  const acceptSuggestion = (suggestion: string) => {
+    setTerminalInput(suggestion);
+    setDismissedInput(suggestion);
+    inputRef.current?.focus();
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,7 +89,6 @@ export function GitTerminal() {
 
     runCommand(command);
     setHistoryIndex(null);
-    setSuggestions([]);
 
     setTimeout(() => {
       inputRef.current?.focus();
@@ -105,14 +118,13 @@ export function GitTerminal() {
         setHistoryIndex(newIdx);
         setTerminalInput(terminalInputHistory[newIdx] || "");
       }
-    } else if (e.key === "Tab") {
-      e.preventDefault();
+    } else if (e.key === "Tab" && !e.shiftKey) {
       if (suggestions.length > 0) {
-        setTerminalInput(suggestions[selSuggestionIdx] || "");
-        setSuggestions([]);
+        e.preventDefault();
+        acceptSuggestion(suggestions[0]!);
       }
     } else if (e.key === "Escape") {
-      setSuggestions([]);
+      setDismissedInput(terminalInput);
     }
   };
 
@@ -143,13 +155,9 @@ export function GitTerminal() {
       );
     }
 
-    if (
-      line.startsWith("fatal:") ||
-      line.toLowerCase().includes("error") ||
-      line.startsWith("CONFLICT")
-    ) {
+    if (/^(fatal:|error:|bash:|CONFLICT)/.test(line)) {
       return (
-        <span className="font-medium text-rose-600 dark:text-rose-400">
+        <span className="font-medium text-rose-700 dark:text-rose-400">
           {line}
         </span>
       );
@@ -165,46 +173,23 @@ export function GitTerminal() {
       line.includes("Solved")
     ) {
       return (
-        <span className="font-medium text-emerald-600 dark:text-emerald-400">
+        <span className="font-medium text-emerald-700 dark:text-emerald-400">
           {line}
         </span>
       );
     }
 
-    /* eslint-disable-next-line no-control-regex */
-    const redRegex = /\u001b\[31m([\s\S]*?)\u001b\[m/g;
-    /* eslint-disable-next-line no-control-regex */
-    const greenRegex = /\u001b\[32m([\s\S]*?)\u001b\[m/g;
-    /* eslint-disable-next-line no-control-regex */
-    const yellowRegex = /\u001b\[33m([\s\S]*?)\u001b\[m/g;
-    /* eslint-disable-next-line no-control-regex */
-    const blueRegex = /\u001b\[34m([\s\S]*?)\u001b\[m/g;
-
-    const html = line
-      .replace(/\t/g, "&nbsp;&nbsp;&nbsp;&nbsp;")
-      .replace(
-        redRegex,
-        '<span class="text-rose-600 dark:text-rose-400 font-semibold">$1</span>',
-      )
-      .replace(
-        greenRegex,
-        '<span class="text-emerald-600 dark:text-emerald-400 font-semibold">$1</span>',
-      )
-      .replace(
-        yellowRegex,
-        '<span class="text-amber-600 dark:text-amber-400 font-bold">$1</span>',
-      )
-      .replace(
-        blueRegex,
-        '<span class="text-sky-600 dark:text-sky-400 font-semibold">$1</span>',
-      );
-
-    return <span dangerouslySetInnerHTML={{ __html: html }} />;
+    return (
+      <span dangerouslySetInnerHTML={{ __html: terminalLineToHtml(line) }} />
+    );
   };
 
   return (
     <div
-      onClick={() => inputRef.current?.focus()}
+      onClick={() => {
+        // Focusing would clear text the learner is selecting to copy.
+        if (!window.getSelection()?.toString()) inputRef.current?.focus();
+      }}
       className="flex h-full flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white font-mono text-xs text-zinc-800 shadow-2xl transition-colors duration-300 select-none dark:border-[#2e2e33] dark:bg-[#0c0c0e] dark:text-[#d4d4d8]"
     >
       <div className="relative flex h-9 shrink-0 items-center justify-between border-b border-zinc-200 bg-zinc-100 px-4 transition-colors duration-300 dark:border-[#202024] dark:bg-[#1a1a1e]">
@@ -223,6 +208,9 @@ export function GitTerminal() {
 
       <div
         ref={scrollRef}
+        role="log"
+        aria-label="Terminal output"
+        tabIndex={0}
         className="scrollbar-thin flex-1 scrollbar-thumb-zinc-200 space-y-1.5 overflow-y-auto p-4 select-text dark:scrollbar-thumb-zinc-800"
       >
         {terminalLogs.map((log, index) => (
@@ -235,7 +223,7 @@ export function GitTerminal() {
       {suggestions.length > 0 && (
         <div className="relative mx-4 mb-1">
           <div className="absolute bottom-full left-0 z-20 w-64 rounded-lg border border-zinc-200 bg-white p-1 shadow-lg shadow-zinc-200/50 backdrop-blur-xs transition-colors duration-300 dark:border-zinc-800 dark:bg-zinc-900 dark:bg-zinc-900/95 dark:shadow-black/80">
-            <div className="mb-1 flex items-center gap-1.5 border-b border-zinc-100 px-2 py-1 text-xxs font-bold text-zinc-400 dark:border-zinc-800 dark:text-zinc-500">
+            <div className="mb-1 flex items-center gap-1.5 border-b border-zinc-100 px-2 py-1 text-xxs font-bold text-zinc-400 dark:border-zinc-800 dark:text-zinc-400">
               <Sparkles className="size-3 animate-pulse text-orange-500 dark:text-orange-400" />
               <span>AUTOCOMPLETE SUGGESTIONS</span>
             </div>
@@ -243,21 +231,19 @@ export function GitTerminal() {
               <button
                 key={idx}
                 type="button"
-                onClick={() => {
-                  setTerminalInput(sug);
-                  setSuggestions([]);
-                  inputRef.current?.focus();
-                }}
+                onClick={() => acceptSuggestion(sug)}
                 className={`flex w-full cursor-pointer items-center justify-between rounded px-2 py-1.5 text-left font-mono text-xxs transition-colors ${
-                  idx === selSuggestionIdx ?
-                    "bg-orange-500/10 font-semibold text-orange-600 dark:bg-orange-500/20 dark:text-orange-400"
+                  idx === 0 ?
+                    "bg-orange-500/10 font-semibold text-orange-700 dark:bg-orange-500/20 dark:text-orange-400"
                   : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
                 }`}
               >
                 <span>{sug}</span>
-                <span className="text-xxxs text-zinc-400 dark:text-zinc-600">
-                  TAB
-                </span>
+                {idx === 0 && (
+                  <span className="text-xxs text-zinc-500 dark:text-zinc-400">
+                    TAB
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -268,13 +254,14 @@ export function GitTerminal() {
         onSubmit={handleSubmit}
         className="flex h-11 shrink-0 items-center border-t border-zinc-200 bg-white px-4 transition-colors duration-300 dark:border-[#1e1e22] dark:bg-[#0c0c0e]"
       >
-        <span className="mr-2.5 font-bold text-emerald-600 select-none dark:text-emerald-400">
+        <span className="mr-2.5 font-bold text-emerald-700 select-none dark:text-emerald-400">
           $
         </span>
         <input
           id="terminal-input"
           ref={inputRef}
           type="text"
+          aria-label="Terminal command"
           value={terminalInput}
           onChange={(e) => setTerminalInput(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -283,10 +270,11 @@ export function GitTerminal() {
           autoCapitalize="off"
           spellCheck={false}
           placeholder="Type git command... (e.g. git status)"
-          className="flex-1 border-none bg-transparent py-2 font-mono text-zinc-900 placeholder-zinc-400 outline-none focus:ring-0 focus:outline-none dark:text-[#f4f4f5] dark:placeholder-[#52525b]"
+          className="min-w-0 flex-1 border-none bg-transparent py-2 font-mono text-base text-zinc-900 placeholder-zinc-400 outline-none focus:ring-0 focus:outline-none sm:text-xs dark:text-[#f4f4f5] dark:placeholder-[#52525b]"
         />
         <button
           type="submit"
+          aria-label="Run command"
           className="ml-2 flex cursor-pointer items-center justify-center rounded bg-zinc-100 p-1.5 text-zinc-500 transition-colors hover:bg-zinc-200 hover:text-zinc-800 dark:bg-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-700 dark:hover:text-zinc-200"
         >
           <CornerDownLeft className="size-3.5" />

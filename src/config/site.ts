@@ -7,10 +7,10 @@ const baseUrl =
   : "https://git-control.khushalagarwal.dev";
 
 export const siteConfig = {
-  name: "GitControl & Playground",
-  shortName: "GitControl",
+  name: "GitControl",
+  title: "GitControl: Learn Git Interactively in Your Browser",
   description:
-    "An interactive simulator that visualizes Git concepts through live actions, animations, and a simulated terminal.",
+    "Learn Git by doing. Type commands in a simulated terminal and watch the commit graph change. Six free lessons, from first commit to rebase. No sign-up.",
   url: baseUrl,
 
   authors: [
@@ -37,8 +37,6 @@ export const siteConfig = {
     handle: "@starkhush",
     site: "@starkhush",
   },
-
-  ogImage: `${baseUrl}/og.png`,
 
   robots: {
     index: true,

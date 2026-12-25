@@ -1,5 +1,11 @@
 import type { GitState } from "@/types/git";
 
+import {
+  createInitialState,
+  generateHash,
+  refreshFileStates,
+} from "@/lib/git-engine";
+
 export interface LessonObjective {
   description: string;
   validate: (state: GitState) => boolean;
@@ -24,6 +30,38 @@ export interface Lesson {
   description: string;
   category: "Beginner" | "Advanced";
   steps: LessonStep[];
+}
+
+/** Starting repository for a lesson; every lesson after the basics has one commit. */
+export function createLessonState(lessonId: string): GitState {
+  const state = createInitialState();
+  if (lessonId === "basics") return { ...state, workingDirectory: {} };
+  if (lessonId === "sandbox") return state;
+
+  const id = generateHash();
+  const files = Object.fromEntries(
+    Object.values(state.workingDirectory).map((file) => [
+      file.path,
+      file.content,
+    ]),
+  );
+  return refreshFileStates({
+    ...state,
+    initialized: true,
+    currentBranch: "main",
+    branches: { main: { name: "main", commitId: id } },
+    commits: {
+      [id]: {
+        id,
+        parentIds: [],
+        message: "Initial commit",
+        author: "learner@git-control.dev",
+        timestamp: Date.now() - 60000,
+        files,
+      },
+    },
+    stagingArea: { ...files },
+  });
 }
 
 export const lessons: Lesson[] = [

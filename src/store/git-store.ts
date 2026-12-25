@@ -1,28 +1,44 @@
 import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 
-import type { FileState, GitState } from "@/types/git";
+import type { GitState } from "@/types/git";
 
+import { splitCommands } from "@/lib/command-line";
 import {
   createInitialState,
   executeGitCommand,
-  generateHash,
+  invalidPathReason,
+  refreshFileStates,
 } from "@/lib/git-engine";
-import { lessons } from "@/lib/lessons";
+import { createLessonState, lessons } from "@/lib/lessons";
 
-interface GitStore {
+export const STORAGE_KEY = "gitcontrol-workspace";
+
+const MAX_UNDO = 100;
+const MAX_LOG_LINES = 500;
+const MAX_INPUT_HISTORY = 100;
+
+/** Everything that belongs to one lesson (or the sandbox) and is resumed later. */
+interface Session {
   gitState: GitState;
-  historyStack: GitState[];
-  redoStack: GitState[];
   terminalLogs: string[];
-  terminalInputHistory: string[];
-  terminalInput: string;
-  currentLessonId: string;
   currentStepIndex: number;
+  /** Steps before this one stay unlocked, even if their objective is undone. */
+  furthestStepIndex: number;
   isObjectiveSolved: boolean;
   quizAnsweredIdx: number | null;
   stepCommandLog: string[];
-  conflictDialogOpen: boolean;
+}
 
+interface GitStore extends Session {
+  historyStack: GitState[];
+  redoStack: GitState[];
+  terminalInputHistory: string[];
+  terminalInput: string;
+  currentLessonId: string;
+  completedLessonIds: string[];
+  savedSessions: Record<string, Session>;
+  conflictDialogOpen: boolean;
   theme: "dark" | "light";
 
   runCommand: (command: string) => void;
@@ -34,7 +50,8 @@ interface GitStore {
   nextStep: () => void;
   prevStep: () => void;
 
-  createFile: (path: string, content: string) => void;
+  /** Returns why the file could not be created, or null on success. */
+  createFile: (path: string, content: string) => string | null;
   editFile: (path: string, content: string) => void;
   deleteFile: (path: string) => void;
   resolveConflictVisually: (
@@ -48,511 +65,400 @@ interface GitStore {
   answerQuiz: (answerIdx: number) => void;
 }
 
-const cloneState = (state: GitState): GitState => {
-  return JSON.parse(JSON.stringify(state)) as GitState;
+/** localStorage that never throws when it is blocked, full or missing (server). */
+const safeStorage = {
+  getItem: (key: string) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (key: string, value: string) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Saving is a convenience; the workspace keeps working without it.
+    }
+  },
+  removeItem: (key: string) => {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Nothing to remove when storage is unavailable.
+    }
+  },
 };
 
-export const useGitStore = create<GitStore>((set, get) => {
-  const checkObjective = (
-    state: GitState,
-    lessonId: string,
-    stepIdx: number,
-  ): boolean => {
-    if (lessonId === "sandbox") return false;
-    const lesson = lessons.find((l) => l.id === lessonId);
-    if (!lesson) return false;
-    const step = lesson.steps[stepIdx];
-    if (!step || !step.objective) return false;
-    try {
-      return step.objective.validate(state);
-    } catch {
-      return false;
-    }
-  };
+const hasConflicts = (state: GitState) =>
+  Object.keys(state.conflicts).length > 0;
 
-  const hasConflictMarkers = (state: GitState) =>
-    Object.values(state.workingDirectory).some((f) =>
-      f.content.includes("<<<<<<<"),
-    );
+const findStep = (lessonId: string, stepIdx: number) =>
+  lessons.find((lesson) => lesson.id === lessonId)?.steps[stepIdx];
 
+/** False when saved progress points at a lesson or step that no longer exists. */
+const canResume = (lessonId: string, session: Session | undefined) =>
+  !!session &&
+  (lessonId === "sandbox" || !!findStep(lessonId, session.currentStepIndex));
+
+function isStepSolved(
+  gitState: GitState,
+  lessonId: string,
+  stepIdx: number,
+  quizAnsweredIdx: number | null,
+): boolean {
+  const step = findStep(lessonId, stepIdx);
+  if (step?.quiz) return quizAnsweredIdx === step.quiz.answerIdx;
+  try {
+    return step?.objective?.validate(gitState) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+function newSession(lessonId: string): Session {
+  const title = lessons.find((lesson) => lesson.id === lessonId)?.title;
   return {
-    gitState: createInitialState(),
-    historyStack: [],
-    redoStack: [],
-    terminalLogs: [
-      "Welcome to the GitControl Sandbox!",
-      "Type 'git init' or select a lesson above to get started.",
-      "",
-    ],
-    terminalInputHistory: [],
-    terminalInput: "",
-    currentLessonId: "sandbox",
+    gitState: createLessonState(lessonId),
+    terminalLogs:
+      title ?
+        [`Starting lesson: ${title}`, "Good luck!", ""]
+      : [
+          "Welcome to the GitControl Sandbox!",
+          "Type 'git init' to begin, 'help' to list commands, or pick a lesson above.",
+          "",
+        ],
     currentStepIndex: 0,
+    furthestStepIndex: 0,
     isObjectiveSolved: false,
     quizAnsweredIdx: null,
     stepCommandLog: [],
-    conflictDialogOpen: false,
+  };
+}
 
-    theme: "light",
+const sessionOf = (store: GitStore): Session => ({
+  gitState: store.gitState,
+  terminalLogs: store.terminalLogs,
+  currentStepIndex: store.currentStepIndex,
+  furthestStepIndex: store.furthestStepIndex,
+  isObjectiveSolved: store.isObjectiveSolved,
+  quizAnsweredIdx: store.quizAnsweredIdx,
+  stepCommandLog: store.stepCommandLog,
+});
 
-    runCommand: (command) => {
-      const {
-        gitState,
-        historyStack,
-        currentLessonId,
-        currentStepIndex,
-        terminalInputHistory,
-      } = get();
+export const useGitStore = create<GitStore>()(
+  persist(
+    (set, get) => {
+      /** Record a new repository state, making it undoable if anything changed. */
+      const commitChange = (gitState: GitState, terminalLogs: string[]) => {
+        const store = get();
+        const changed = gitState !== store.gitState;
+        set({
+          gitState,
+          terminalLogs: terminalLogs.slice(-MAX_LOG_LINES),
+          ...(changed && {
+            historyStack: [...store.historyStack, store.gitState].slice(
+              -MAX_UNDO,
+            ),
+            redoStack: [],
+          }),
+          // Once solved, a step stays solved while the learner keeps exploring.
+          isObjectiveSolved:
+            store.isObjectiveSolved ||
+            isStepSolved(
+              gitState,
+              store.currentLessonId,
+              store.currentStepIndex,
+              store.quizAnsweredIdx,
+            ),
+          conflictDialogOpen:
+            hasConflicts(gitState) &&
+            (store.conflictDialogOpen || !hasConflicts(store.gitState)),
+        });
+      };
 
-      const originalStateClone = cloneState(gitState);
+      const updateFiles = (changes: Partial<GitState>, log: string) =>
+        commitChange(refreshFileStates({ ...get().gitState, ...changes }), [
+          ...get().terminalLogs,
+          log,
+        ]);
 
-      const subCommands = command.split("&&").map((cmd) => cmd.trim());
+      const timeTravel = (from: "historyStack" | "redoStack", log: string) => {
+        const store = get();
+        const to = from === "historyStack" ? "redoStack" : "historyStack";
+        const gitState = store[from].at(-1);
+        if (!gitState) return;
+        set({
+          gitState,
+          [from]: store[from].slice(0, -1),
+          [to]: [...store[to], store.gitState],
+          isObjectiveSolved: isStepSolved(
+            gitState,
+            store.currentLessonId,
+            store.currentStepIndex,
+            store.quizAnsweredIdx,
+          ),
+          conflictDialogOpen: false,
+          terminalLogs: [...store.terminalLogs, log].slice(-MAX_LOG_LINES),
+        });
+      };
 
-      let currentGitState = gitState;
-      let nextLogs = [...get().terminalLogs];
-      nextLogs.push(`$ ${command}`);
-      const succeededSubCommands: string[] = [];
+      const goToStep = (stepIndex: number) => {
+        const store = get();
+        const { gitState, currentLessonId } = store;
+        set({
+          currentStepIndex: stepIndex,
+          furthestStepIndex: Math.max(
+            store.furthestStepIndex,
+            stepIndex,
+            store.isObjectiveSolved ? store.currentStepIndex + 1 : 0,
+          ),
+          isObjectiveSolved: isStepSolved(
+            gitState,
+            currentLessonId,
+            stepIndex,
+            null,
+          ),
+          quizAnsweredIdx: null,
+          stepCommandLog: [],
+        });
+      };
 
-      for (const subCmd of subCommands) {
-        if (!subCmd) continue;
+      return {
+        ...newSession("sandbox"),
+        historyStack: [],
+        redoStack: [],
+        terminalInputHistory: [],
+        terminalInput: "",
+        currentLessonId: "sandbox",
+        completedLessonIds: [],
+        savedSessions: {},
+        conflictDialogOpen: false,
+        theme: "light",
 
-        let nextState = currentGitState;
-        let output: string[] = [];
-        let error: boolean | undefined = false;
-        try {
-          ({ nextState, output, error } = executeGitCommand(
-            subCmd,
-            currentGitState,
-          ));
-        } catch (err) {
-          console.error("GitControl engine error for command:", subCmd, err);
-          output = [
-            `error: internal simulator error while running '${subCmd}'`,
-            err instanceof Error ? err.message : String(err),
-          ];
-          error = true;
-        }
-        currentGitState = nextState;
+        runCommand: (command) => {
+          let { gitState } = get();
+          let logs = [...get().terminalLogs, `$ ${command}`];
+          const succeeded: string[] = [];
+          let lastFailed = false;
 
-        if (output.includes("__CLEAR__")) {
-          nextLogs = [];
-        } else {
-          output.forEach((line) => {
-            if (line !== "__CLEAR__") nextLogs.push(line);
+          for (const { command: part, afterAnd } of splitCommands(command)) {
+            if (afterAnd && lastFailed) continue;
+            let output: string[];
+            try {
+              const result = executeGitCommand(part, gitState);
+              gitState = result.nextState;
+              output = result.output;
+              lastFailed = !!result.error;
+            } catch (err) {
+              console.error("GitControl engine error for command:", part, err);
+              output = [
+                `error: internal simulator error while running '${part}'`,
+                err instanceof Error ? err.message : String(err),
+              ];
+              lastFailed = true;
+            }
+            if (output.includes("__CLEAR__")) logs = [];
+            else logs.push(...output);
+            if (!lastFailed) succeeded.push(part);
+          }
+
+          const { stepCommandLog, terminalInputHistory } = get();
+          commitChange(gitState, logs);
+          set({
+            terminalInput: "",
+            stepCommandLog: [...stepCommandLog, ...succeeded],
+            terminalInputHistory: [...terminalInputHistory, command].slice(
+              -MAX_INPUT_HISTORY,
+            ),
           });
-        }
+        },
 
-        if (error) {
-          break;
-        }
-        succeededSubCommands.push(subCmd);
-      }
+        setTerminalInput: (val) => set({ terminalInput: val }),
 
-      const solved = checkObjective(
-        currentGitState,
-        currentLessonId,
-        currentStepIndex,
-      );
+        undo: () => timeTravel("historyStack", "Undo last action"),
+        redo: () => timeTravel("redoStack", "Redo last action"),
 
-      const nextInputHistory = [...terminalInputHistory];
-      if (command.trim()) {
-        nextInputHistory.push(command);
-      }
+        resetWorkspace: () =>
+          set({
+            ...newSession(get().currentLessonId),
+            historyStack: [],
+            redoStack: [],
+            conflictDialogOpen: false,
+          }),
 
-      set({
-        gitState: currentGitState,
-        historyStack: [...historyStack, originalStateClone],
-        redoStack: [],
-        terminalLogs: nextLogs,
-        terminalInputHistory: nextInputHistory,
-        stepCommandLog: [...get().stepCommandLog, ...succeededSubCommands],
-        isObjectiveSolved: solved,
-        terminalInput: "",
-        ...(hasConflictMarkers(currentGitState) ?
-          { conflictDialogOpen: true }
-        : {}),
-      });
-    },
+        selectLesson: (lessonId) => {
+          const store = get();
+          if (lessonId === store.currentLessonId) return;
+          const savedSessions = {
+            ...store.savedSessions,
+            [store.currentLessonId]: sessionOf(store),
+          };
+          const saved = savedSessions[lessonId];
+          set({
+            ...(saved && canResume(lessonId, saved) ? saved : (
+              newSession(lessonId)
+            )),
+            savedSessions,
+            currentLessonId: lessonId,
+            historyStack: [],
+            redoStack: [],
+            conflictDialogOpen: false,
+            terminalInput: "",
+          });
+        },
 
-    setTerminalInput: (val) => {
-      set({ terminalInput: val });
-    },
+        nextStep: () => {
+          const store = get();
+          const index = lessons.findIndex(
+            (lesson) => lesson.id === store.currentLessonId,
+          );
+          const lesson = lessons[index];
+          if (!lesson) return;
 
-    undo: () => {
-      const {
-        historyStack,
-        gitState,
-        redoStack,
-        currentLessonId,
-        currentStepIndex,
-      } = get();
-      if (historyStack.length === 0) return;
+          if (store.currentStepIndex < lesson.steps.length - 1) {
+            goToStep(store.currentStepIndex + 1);
+            return;
+          }
+          set({
+            completedLessonIds: [
+              ...new Set([...store.completedLessonIds, lesson.id]),
+            ],
+          });
+          store.selectLesson(lessons[index + 1]?.id ?? "sandbox");
+          // A finished lesson starts from the beginning when opened again.
+          const savedSessions = { ...get().savedSessions };
+          delete savedSessions[lesson.id];
+          set({ savedSessions });
+        },
 
-      const previousState = historyStack[historyStack.length - 1]!;
-      const nextHistory = historyStack.slice(0, -1);
+        prevStep: () => {
+          const { currentLessonId, currentStepIndex } = get();
+          if (currentLessonId === "sandbox" || currentStepIndex === 0) return;
+          goToStep(currentStepIndex - 1);
+        },
 
-      const solved = checkObjective(
-        previousState,
-        currentLessonId,
-        currentStepIndex,
-      );
-
-      set({
-        gitState: previousState,
-        historyStack: nextHistory,
-        redoStack: [...redoStack, cloneState(gitState)],
-        isObjectiveSolved: solved,
-        terminalLogs: [...get().terminalLogs, "Undo last action"],
-      });
-    },
-
-    redo: () => {
-      const {
-        redoStack,
-        gitState,
-        historyStack,
-        currentLessonId,
-        currentStepIndex,
-      } = get();
-      if (redoStack.length === 0) return;
-
-      const nextState = redoStack[redoStack.length - 1]!;
-      const nextRedo = redoStack.slice(0, -1);
-
-      const solved = checkObjective(
-        nextState,
-        currentLessonId,
-        currentStepIndex,
-      );
-
-      set({
-        gitState: nextState,
-        redoStack: nextRedo,
-        historyStack: [...historyStack, cloneState(gitState)],
-        isObjectiveSolved: solved,
-        terminalLogs: [...get().terminalLogs, "Redo last action"],
-      });
-    },
-
-    resetWorkspace: () => {
-      set({
-        gitState: createInitialState(),
-        historyStack: [],
-        redoStack: [],
-        terminalLogs: [
-          "Workspace reset.",
-          "Type 'git init' or select a lesson to begin.",
-          "",
-        ],
-        isObjectiveSolved: false,
-        quizAnsweredIdx: null,
-        stepCommandLog: [],
-      });
-    },
-
-    selectLesson: (lessonId) => {
-      const initialRepo = createInitialState();
-
-      if (lessonId === "basics") {
-        initialRepo.workingDirectory = {};
-      } else if (
-        lessonId === "branching" ||
-        lessonId === "merging" ||
-        lessonId === "rebase" ||
-        lessonId === "recovery" ||
-        lessonId === "stash"
-      ) {
-        const seedCommitId = generateHash();
-        initialRepo.initialized = true;
-        initialRepo.currentBranch = "main";
-        initialRepo.HEAD = "main";
-        initialRepo.branches = {
-          main: { name: "main", commitId: seedCommitId },
-        };
-        initialRepo.commits = {
-          [seedCommitId]: {
-            id: seedCommitId,
-            parentIds: [],
-            message: "Initial commit",
-            author: "learner@git-control.dev",
-            timestamp: Date.now() - 60000,
-            files: {
-              "README.md":
-                "# Git Sandbox\nWelcome to your interactive visual workspace. Try running some commands!",
-              "index.js": "console.log('Hello, Git!');",
+        createFile: (path, content) => {
+          const reason = invalidPathReason(path);
+          if (reason) return reason;
+          const { workingDirectory } = get().gitState;
+          if (Object.hasOwn(workingDirectory, path)) {
+            return "a file with this name already exists";
+          }
+          updateFiles(
+            {
+              workingDirectory: {
+                ...workingDirectory,
+                [path]: { path, state: "untracked", content },
+              },
             },
-          },
-        };
-        if (initialRepo.workingDirectory["README.md"]) {
-          initialRepo.workingDirectory["README.md"] = {
-            path: "README.md",
-            state: "committed",
-            content:
-              initialRepo.commits[seedCommitId]?.files["README.md"] || "",
-          };
-        }
-        if (initialRepo.workingDirectory["index.js"]) {
-          initialRepo.workingDirectory["index.js"] = {
-            path: "index.js",
-            state: "committed",
-            content: initialRepo.commits[seedCommitId]?.files["index.js"] || "",
-          };
-        }
-        initialRepo.stagingArea = {
-          ...initialRepo.commits[seedCommitId]?.files,
-        };
-      }
+            `Created file: ${path}`,
+          );
+          return null;
+        },
 
-      set({
-        gitState: initialRepo,
-        historyStack: [],
-        redoStack: [],
-        currentLessonId: lessonId,
-        currentStepIndex: 0,
-        isObjectiveSolved: false,
-        quizAnsweredIdx: null,
-        stepCommandLog: [],
-        terminalLogs: [
-          `Starting lesson: ${lessonId === "sandbox" ? "Free Play Sandbox" : lessons.find((l) => l.id === lessonId)?.title || ""}`,
-          "Good luck!",
-          "",
-        ],
-        terminalInput: "",
-      });
-    },
+        editFile: (path, content) => {
+          const { workingDirectory } = get().gitState;
+          const file = workingDirectory[path];
+          if (!file || file.content === content) return;
+          updateFiles(
+            {
+              workingDirectory: {
+                ...workingDirectory,
+                [path]: { ...file, content },
+              },
+            },
+            `Edited file: ${path}`,
+          );
+        },
 
-    nextStep: () => {
-      const { currentLessonId, currentStepIndex, gitState, selectLesson } =
-        get();
-      if (currentLessonId === "sandbox") return;
+        deleteFile: (path) => {
+          const workingDirectory = { ...get().gitState.workingDirectory };
+          delete workingDirectory[path];
+          updateFiles({ workingDirectory }, `Deleted file: ${path}`);
+        },
 
-      const lesson = lessons.find((l) => l.id === currentLessonId);
-      if (!lesson) return;
+        resolveConflictVisually: (path, choice) => {
+          const { conflicts, workingDirectory, stagingArea } = get().gitState;
+          const conflict = conflicts[path];
+          if (!conflict) return;
 
-      if (currentStepIndex >= lesson.steps.length - 1) {
-        const lessonIdx = lessons.findIndex((l) => l.id === currentLessonId);
-        if (lessonIdx !== -1 && lessonIdx < lessons.length - 1) {
-          const nextLesson = lessons[lessonIdx + 1]!;
-          selectLesson(nextLesson.id);
-        } else {
-          selectLesson("sandbox");
-        }
-        return;
-      }
+          const { ours, theirs } = conflict;
+          const content =
+            choice === "ours" ? ours
+            : choice === "theirs" ? theirs
+            : [ours, theirs].filter(Boolean).join("\n");
 
-      const nextIndex = currentStepIndex + 1;
-      const solved = checkObjective(gitState, currentLessonId, nextIndex);
+          const nextFiles = { ...workingDirectory };
+          const nextStaging = { ...stagingArea };
+          const nextConflicts = { ...conflicts };
+          delete nextConflicts[path];
+          if (content === null) {
+            delete nextFiles[path];
+            delete nextStaging[path];
+          } else {
+            nextFiles[path] = { path, state: "staged", content };
+            nextStaging[path] = content;
+          }
+          updateFiles(
+            {
+              workingDirectory: nextFiles,
+              stagingArea: nextStaging,
+              conflicts: nextConflicts,
+            },
+            `Resolved conflict in ${path} using ${choice} (staged)`,
+          );
+        },
 
-      set({
-        currentStepIndex: nextIndex,
-        isObjectiveSolved: solved,
-        quizAnsweredIdx: null,
-        stepCommandLog: [],
-      });
-    },
+        openConflictDialog: () => set({ conflictDialogOpen: true }),
+        closeConflictDialog: () => set({ conflictDialogOpen: false }),
 
-    prevStep: () => {
-      const { currentLessonId, currentStepIndex, gitState } = get();
-      if (currentLessonId === "sandbox" || currentStepIndex === 0) return;
+        toggleTheme: () => {
+          const theme = get().theme === "dark" ? "light" : "dark";
+          document.documentElement.classList.toggle("dark", theme === "dark");
+          safeStorage.setItem("theme", theme);
+          set({ theme });
+        },
 
-      const prevIndex = currentStepIndex - 1;
-      const solved = checkObjective(gitState, currentLessonId, prevIndex);
-
-      set({
-        currentStepIndex: prevIndex,
-        isObjectiveSolved: solved,
-        quizAnsweredIdx: null,
-        stepCommandLog: [],
-      });
-    },
-
-    createFile: (path, content) => {
-      const { gitState, historyStack, currentLessonId, currentStepIndex } =
-        get();
-      const originalState = cloneState(gitState);
-
-      const nextWD = { ...gitState.workingDirectory };
-      nextWD[path] = {
-        path,
-        state: "untracked",
-        content,
-      };
-
-      const nextState = { ...gitState, workingDirectory: nextWD };
-      const solved = checkObjective(
-        nextState,
-        currentLessonId,
-        currentStepIndex,
-      );
-
-      set({
-        gitState: nextState,
-        historyStack: [...historyStack, originalState],
-        redoStack: [],
-        isObjectiveSolved: solved,
-        terminalLogs: [...get().terminalLogs, `Created file: ${path}`],
-      });
-    },
-
-    editFile: (path, content) => {
-      const { gitState, historyStack, currentLessonId, currentStepIndex } =
-        get();
-      const originalState = cloneState(gitState);
-
-      const nextWD = { ...gitState.workingDirectory };
-      const existing = nextWD[path];
-
-      let fileState: FileState = "untracked";
-      if (existing) {
-        fileState =
-          (
-            existing.state === "committed" ||
-            existing.state === "staged" ||
-            existing.state === "modified"
-          ) ?
-            "modified"
-          : "untracked";
-      }
-
-      nextWD[path] = {
-        path,
-        state: fileState,
-        content,
-      };
-
-      const nextState = { ...gitState, workingDirectory: nextWD };
-      const solved = checkObjective(
-        nextState,
-        currentLessonId,
-        currentStepIndex,
-      );
-
-      set({
-        gitState: nextState,
-        historyStack: [...historyStack, originalState],
-        redoStack: [],
-        isObjectiveSolved: solved,
-        terminalLogs: [...get().terminalLogs, `Edited file: ${path}`],
-      });
-    },
-
-    deleteFile: (path) => {
-      const { gitState, historyStack } = get();
-      const originalState = cloneState(gitState);
-      const nextWD = { ...gitState.workingDirectory };
-
-      delete nextWD[path];
-
-      const nextState = { ...gitState, workingDirectory: nextWD };
-      const solved = checkObjective(
-        nextState,
-        get().currentLessonId,
-        get().currentStepIndex,
-      );
-
-      set({
-        gitState: nextState,
-        historyStack: [...historyStack, originalState],
-        redoStack: [],
-        isObjectiveSolved: solved,
-        terminalLogs: [...get().terminalLogs, `Deleted file: ${path}`],
-      });
-    },
-
-    resolveConflictVisually: (path, choice) => {
-      const { gitState, historyStack, currentLessonId, currentStepIndex } =
-        get();
-      const originalState = cloneState(gitState);
-      const file = gitState.workingDirectory[path];
-      if (!file || !file.content.includes("<<<<<<<")) return;
-
-      const match = file.content.match(
-        /<<<<<<< HEAD\r?\n([\s\S]*?)\r?\n=======\r?\n([\s\S]*?)\r?\n>>>>>>> [^\r\n]*/,
-      );
-
-      let resolvedContent = "";
-      if (match) {
-        const ours = match[1] ?? "";
-        const theirs = match[2] ?? "";
-        if (choice === "ours") resolvedContent = ours;
-        else if (choice === "theirs") resolvedContent = theirs;
-        else
-          resolvedContent =
-            ours && theirs ? `${ours}\n${theirs}` : ours || theirs;
-      } else if (choice === "ours") {
-        resolvedContent = file.content
-          .replace(/^<<<<<<< HEAD\r?\n/, "")
-          .replace(/\r?\n=======\r?\n[\s\S]*$/, "");
-      } else if (choice === "theirs") {
-        resolvedContent = file.content
-          .replace(/^<<<<<<< HEAD\r?\n[\s\S]*?\r?\n=======\r?\n/, "")
-          .replace(/\r?\n>>>>>>> [^\r\n]*/, "");
-      } else {
-        resolvedContent = file.content
-          .replace(/^<<<<<<< HEAD\r?\n/, "")
-          .replace(/\r?\n=======\r?\n/, "\n")
-          .replace(/\r?\n>>>>>>> [^\r\n]*/, "");
-      }
-
-      const nextWD = { ...gitState.workingDirectory };
-      nextWD[path] = {
-        path,
-        state: "staged",
-        content: resolvedContent,
-      };
-
-      const nextState = {
-        ...gitState,
-        workingDirectory: nextWD,
-        stagingArea: {
-          ...gitState.stagingArea,
-          [path]: resolvedContent,
+        answerQuiz: (answerIdx) => {
+          const { currentLessonId, currentStepIndex } = get();
+          const quiz = findStep(currentLessonId, currentStepIndex)?.quiz;
+          if (!quiz) return;
+          set({
+            quizAnsweredIdx: answerIdx,
+            isObjectiveSolved: quiz.answerIdx === answerIdx,
+          });
         },
       };
-      const solved = checkObjective(
-        nextState,
-        currentLessonId,
-        currentStepIndex,
-      );
-
-      set({
-        gitState: nextState,
-        historyStack: [...historyStack, originalState],
-        redoStack: [],
-        isObjectiveSolved: solved,
-        conflictDialogOpen: hasConflictMarkers(nextState),
-        terminalLogs: [
-          ...get().terminalLogs,
-          `Resolved conflict in ${path} using ${choice} (staged)`,
-        ],
-      });
     },
-
-    openConflictDialog: () => set({ conflictDialogOpen: true }),
-    closeConflictDialog: () => set({ conflictDialogOpen: false }),
-
-    toggleTheme: () => {
-      const nextTheme = get().theme === "dark" ? "light" : "dark";
-      if (typeof window !== "undefined") {
-        localStorage.setItem("theme", nextTheme);
-      }
-      set({ theme: nextTheme });
+    {
+      name: STORAGE_KEY,
+      version: 1,
+      storage: createJSONStorage(() => safeStorage),
+      // Restored after mount (see page.tsx) so server and client HTML match.
+      skipHydration: true,
+      partialize: (store) => ({
+        ...sessionOf(store),
+        terminalInputHistory: store.terminalInputHistory,
+        currentLessonId: store.currentLessonId,
+        completedLessonIds: store.completedLessonIds,
+        savedSessions: store.savedSessions,
+      }),
+      // Fill in fields that an older or damaged save may lack.
+      merge: (saved, current) => {
+        const stored = (saved ?? {}) as Partial<GitStore>;
+        const merged = { ...current, ...stored };
+        if (!canResume(merged.currentLessonId, merged)) {
+          return {
+            ...current,
+            completedLessonIds: merged.completedLessonIds,
+          };
+        }
+        return {
+          ...merged,
+          gitState: { ...createInitialState(), ...stored.gitState },
+        };
+      },
     },
-
-    answerQuiz: (answerIdx) => {
-      const { currentLessonId, currentStepIndex } = get();
-      const lesson = lessons.find((l) => l.id === currentLessonId);
-      if (!lesson) return;
-
-      const step = lesson.steps[currentStepIndex];
-      if (!step || !step.quiz) return;
-
-      const isCorrect = step.quiz.answerIdx === answerIdx;
-
-      set({
-        quizAnsweredIdx: answerIdx,
-        isObjectiveSolved: isCorrect,
-      });
-    },
-  };
-});
+  ),
+);
