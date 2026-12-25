@@ -25,6 +25,12 @@ describe("parseInlineStyles", () => {
     );
   });
 
+  it("shows placeholders instead of letting them vanish as HTML tags", () => {
+    expect(parseInlineStyles("`git checkout <first-commit-hash>`")).toContain(
+      ">git checkout &lt;first-commit-hash&gt;</button>",
+    );
+  });
+
   it("handles italic wrapping a parenthetical with nested code", () => {
     const html = parseInlineStyles("*(or `git switch feature/login`)*");
     expect(html).toContain("<em");

@@ -1,7 +1,9 @@
 import type { GitState } from "@/types/git";
 
+import { resolveCommandTemplate } from "@/lib/command-templates";
 import {
   createInitialState,
+  executeGitCommand,
   generateHash,
   refreshFileStates,
 } from "@/lib/git-engine";
@@ -64,6 +66,19 @@ export function createLessonState(lessonId: string): GitState {
   });
 }
 
+/** The repository a step expects: every earlier step done as suggested. */
+export function createStepState(lessonId: string, stepIndex: number): GitState {
+  const lesson = lessons.find(({ id }) => id === lessonId);
+  return (lesson?.steps.slice(0, stepIndex) ?? [])
+    .flatMap((step) => step.commandPreset ?? [])
+    .reduce(
+      (state, command) =>
+        executeGitCommand(resolveCommandTemplate(command, state), state)
+          .nextState,
+      createLessonState(lessonId),
+    );
+}
+
 export const lessons: Lesson[] = [
   {
     id: "basics",
@@ -87,7 +102,7 @@ export const lessons: Lesson[] = [
       },
       {
         title: "Creating a File",
-        explanation: `Great job! You now have a Git repository. Let's create some files to track.\n\nYou can create or edit files in the **Working Directory** (Lane 1 on the right). Let's write a file named \`index.js\` using the terminal.\n\n**Step to perform:**\n1. **Create the file:** Write console logs into a new file named \`index.js\`:\n\`echo "console.log('Hello, Git!');" > index.js\`\n\n*(Alternatively, you can click the "+" button in the Working Directory UI to create a file visually!)*`,
+        explanation: `Great job! You now have a Git repository. Let's create some files to track.\n\nYou can create or edit files in the **Working Directory** (Lane 1 on the right). Let's write a file named \`index.js\` using the terminal.\n\n**Step to perform:**\n1. **Create the file:** Write console logs into a new file named \`index.js\`:\n\`echo "console.log('Hello, Git!');" > index.js\`\n\n*(Alternatively, you can click **Create file** in the File States panel to create a file visually!)*`,
         objective: {
           description: "Create or modify files in the working directory.",
           validate: (state: GitState) =>
@@ -196,7 +211,7 @@ export const lessons: Lesson[] = [
       },
       {
         title: "Detached HEAD Mode",
-        explanation: `If you checkout a specific commit hash instead of a branch, Git enters a state called **Detached HEAD**.\n\nIn this mode, HEAD points directly to a commit rather than a branch label. **Be careful here:** if you make new commits while detached and then switch to a branch without first saving your work (e.g. with \`git branch new-name\`), those commits can become orphaned and hard to find. As you'll see in the Recovery lesson, Git almost never truly deletes them.\n\nLet's see this in action by checking out your first commit. Find its hash (e.g. from the commit graph or log) and check it out.\n\n**Step to perform:**\n1. **Checkout a commit hash directly:** Point HEAD straight to the commit hash without attaching to any branch label:\n\`git checkout <first-commit-hash>\``,
+        explanation: `If you checkout a specific commit hash instead of a branch, Git enters a state called **Detached HEAD**.\n\nIn this mode, HEAD points directly to a commit rather than a branch label. **Be careful here:** if you make new commits while detached and then switch to a branch without first saving your work (e.g. with \`git branch new-name\`), those commits can become orphaned and hard to find. As you'll see in the Recovery lesson, Git almost never truly deletes them.\n\nLet's see this in action by checking out your first commit. Find its hash (e.g. from the commit graph or log) and check it out.\n\n**Step to perform:**\n1. **Checkout a commit hash directly:** Point HEAD straight to the commit hash without attaching to any branch label:\n\`git checkout <first-commit-hash>\`\n\nWhen you are done looking around, get back onto a branch with \`git checkout main\`.`,
         objective: {
           description:
             "Enter Detached HEAD mode by checking out a commit hash.",
@@ -486,13 +501,10 @@ export const lessons: Lesson[] = [
               (e) =>
                 e.action.includes("reset: ") &&
                 e.action.includes("hard") &&
-                e.action.includes("HEAD~1"),
+                e.nextHead === tipId &&
+                e.previousHead !== tipId,
             );
-            return !!(
-              didReset &&
-              tip?.message.startsWith('Revert "') &&
-              !tip.message.includes("WIP")
-            );
+            return didReset && !!tip?.message.startsWith('Revert "');
           },
         },
         commandPreset: [
@@ -504,27 +516,21 @@ export const lessons: Lesson[] = [
       },
       {
         title: "The Magic of Reflog",
-        explanation: `Oh no! The hard reset dropped your "WIP mistake" commit from the branch tip.\n\nActually, Git doesn't delete commits immediately. HEAD changes are recorded in the **Reflog** (Reference Log).\n\nLet's look at the reflog to find that lost WIP commit and check it out:\n\n1. **View reference log history:**\n\`git reflog\`\n\n2. **Checkout the deleted commit:** The reset is at \`HEAD@{0}\`. The WIP commit lives at \`HEAD@{1}\`. Recover it with:\n\`git checkout HEAD@{1}\`\n\n*(You can also click the commit hash from \`HEAD@{1}\` in the terminal output or the reflog panel on the right.)*`,
+        explanation: `Oh no! The hard reset dropped your "WIP mistake" commit from the branch tip.\n\nActually, Git doesn't delete commits immediately. HEAD changes are recorded in the **Reflog** (Reference Log).\n\nLet's look at the reflog to find that lost WIP commit and check it out:\n\n1. **View reference log history:**\n\`git reflog\`\n\n2. **Checkout the deleted commit:** The reset is at \`HEAD@{0}\`. The WIP commit lives at \`HEAD@{1}\`. Recover it with:\n\`git checkout HEAD@{1}\`\n\n*(You can also click the faded WIP commit in the graph and choose checkout.)*`,
         objective: {
           description:
             "Recover the lost WIP commit by checking it out from the reflog.",
           validate: (state: GitState) => {
-            const reflogEntries = state.reflog;
-            if (reflogEntries.length < 2) return false;
             const currentHead =
               (state.currentBranch ?
                 state.branches[state.currentBranch]?.commitId
               : state.HEAD) || "";
 
-            const resetAction = reflogEntries.find((e) =>
-              e.action.includes("reset: "),
+            const lastReset = state.reflog.find(
+              (e) =>
+                e.action.includes("reset: ") && e.previousHead !== e.nextHead,
             );
-            const recovered = currentHead ? state.commits[currentHead] : null;
-            return !!(
-              resetAction &&
-              resetAction.previousHead === currentHead &&
-              recovered?.message === "WIP mistake"
-            );
+            return !!currentHead && lastReset?.previousHead === currentHead;
           },
         },
         commandPreset: ["git reflog", "git checkout HEAD@{1}"],
@@ -544,7 +550,7 @@ export const lessons: Lesson[] = [
       },
       {
         title: "Stashing Changes",
-        explanation: `Let's modify a file to make the workspace "dirty", then stash the changes step-by-step:\n\n1. **Make a local change:** Edit the file to simulate work-in-progress:\n\`echo "// work in progress" >> index.js\`\n\n2. **Stash the changes:** Shelve your changes to temporarily clean the workspace:\n\`git stash\`\n\nObserve how the files disappear from the Working Directory and Staging lanes, and move into the **Stash Stack** (Lane 3 under Stashes)!`,
+        explanation: `Let's modify a file to make the workspace "dirty", then stash the changes step-by-step:\n\n1. **Make a local change:** Edit the file to simulate work-in-progress:\n\`echo "// work in progress" >> index.js\`\n\n2. **Stash the changes:** Shelve your changes to temporarily clean the workspace:\n\`git stash\`\n\nObserve how the files disappear from the Working Directory and Staging lanes, and move into the **Stash Stack** panel next to the terminal!`,
         objective: {
           description: "Modify a file and run git stash.",
           validate: (state: GitState) => {

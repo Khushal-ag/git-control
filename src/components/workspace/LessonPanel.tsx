@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle,
   Play,
+  RotateCcw,
   Target,
 } from "lucide-react";
 
@@ -30,10 +31,11 @@ export function LessonPanel() {
     answerQuiz,
     setTerminalInput,
     selectLesson,
+    restartStep,
   } = useGitStore();
 
   const fillTerminal = (command: string) => {
-    setTerminalInput(command);
+    setTerminalInput(resolveCommandTemplate(command, gitState));
     document.getElementById("terminal-input")?.focus();
   };
 
@@ -190,7 +192,11 @@ export function LessonPanel() {
 
   return (
     <div className="flex h-full flex-col justify-between overflow-x-hidden border-r border-zinc-200 bg-zinc-50 p-6 text-zinc-600 transition-colors duration-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
-      <div className="space-y-5 overflow-x-hidden overflow-y-auto pr-1">
+      {/* Keyed so that every step opens scrolled to the top. */}
+      <div
+        key={`${currentLessonId}-${currentStepIndex}`}
+        className="space-y-5 overflow-x-hidden overflow-y-auto pr-1"
+      >
         <div className="flex items-center justify-between">
           <span className="rounded border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-semibold text-orange-700 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400">
             {lesson.category}
@@ -300,9 +306,28 @@ export function LessonPanel() {
                         </button>
                       );
                     })}
+                    {doneCount === commands.length && (
+                      <p
+                        role="status"
+                        className="text-xs text-amber-700 dark:text-amber-400"
+                      >
+                        The commands ran, but the goal isn&apos;t met yet. The
+                        repository was probably in a different state than this
+                        step expects. Restart the step to try again.
+                      </p>
+                    )}
                   </div>
                 );
               })()}
+            <button
+              type="button"
+              onClick={restartStep}
+              title="Put the repository back to how this step begins"
+              className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-zinc-500 transition-colors hover:text-orange-700 dark:text-zinc-400 dark:hover:text-orange-400"
+            >
+              <RotateCcw className="size-3" />
+              Restart this step
+            </button>
           </div>
         )}
 

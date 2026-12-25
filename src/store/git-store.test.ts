@@ -47,6 +47,53 @@ describe("lessons", () => {
     expect(store().currentStepIndex).toBe(0);
   });
 
+  it("can finish every step after going off-script and restarting it", () => {
+    const detours = [
+      "git checkout HEAD && git checkout main",
+      "git checkout HEAD~0 && echo x > x.txt && git add . && git commit -m x",
+      "echo dirty >> index.js",
+      "echo dirty >> index.js && git add .",
+      "rm index.js",
+    ];
+    const followStep = (lessonId: string) => {
+      const step = lessons.find(({ id }) => id === lessonId)!.steps[
+        store().currentStepIndex
+      ]!;
+      for (const command of [step.commandPreset ?? []].flat()) {
+        run(resolveCommandTemplate(command, store().gitState));
+      }
+      if (step.quiz) store().answerQuiz(step.quiz.answerIdx);
+      return !step.objective || store().isObjectiveSolved;
+    };
+    for (const lesson of lessons) {
+      store().selectLesson(lesson.id);
+      for (const step of lesson.steps) {
+        for (const detour of step.objective ? detours : []) {
+          run(detour);
+          store().restartStep();
+          expect(store().isObjectiveSolved).toBe(false);
+          expect(followStep(lesson.id), `${step.title} / ${detour}`).toBe(true);
+          store().restartStep();
+        }
+        followStep(lesson.id);
+        store().nextStep();
+      }
+    }
+  });
+
+  it("accepts any hard reset that drops the WIP commit", () => {
+    store().selectLesson("recovery");
+    for (const back of ["HEAD~1", "HEAD^", "HEAD@{1}"]) {
+      useGitStore.setState({ currentStepIndex: 2 });
+      store().restartStep();
+      run("git reset --hard");
+      expect(store().isObjectiveSolved).toBe(false);
+      run("echo x >> index.js && git commit -am oops");
+      run(`git reset --hard ${back}`);
+      expect(store().isObjectiveSolved, back).toBe(true);
+    }
+  });
+
   it("restarts the same lesson on reset instead of leaving a broken repo", () => {
     store().selectLesson("stash");
     store().nextStep();

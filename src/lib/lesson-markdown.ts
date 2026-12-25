@@ -24,12 +24,13 @@ export function parseInlineStyles(text: string): string {
     );
 
   return withEmphasis.replace(/\0CODE(\d+)\0/g, (_, idx: string) => {
-    const codeText = codeSpans[Number(idx)]!;
+    // Escaped, or a placeholder such as <commit-hash> would vanish as a tag.
+    const codeText = escapeHtml(codeSpans[Number(idx)]!);
     const style =
       "inline break-words text-orange-700 dark:text-orange-400 font-mono bg-zinc-100 dark:bg-zinc-950 px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-800";
     // Only real commands are clickable; words such as `main` are just code.
     return /^(git|echo|touch|cat|ls|rm) ?\b/.test(codeText) ?
-        `<button type="button" data-command="${escapeHtml(codeText)}" title="Copy to terminal" class="${style} cursor-pointer text-left hover:bg-orange-50 dark:hover:bg-orange-950/20">${codeText}</button>`
+        `<button type="button" data-command="${codeText}" title="Copy to terminal" class="${style} cursor-pointer text-left hover:bg-orange-50 dark:hover:bg-orange-950/20">${codeText}</button>`
       : `<code class="${style}">${codeText}</code>`;
   });
 }

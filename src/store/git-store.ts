@@ -10,7 +10,7 @@ import {
   invalidPathReason,
   refreshFileStates,
 } from "@/lib/git-engine";
-import { createLessonState, lessons } from "@/lib/lessons";
+import { createLessonState, createStepState, lessons } from "@/lib/lessons";
 
 export const STORAGE_KEY = "gitcontrol-workspace";
 
@@ -46,6 +46,7 @@ interface GitStore extends Session {
   undo: () => void;
   redo: () => void;
   resetWorkspace: () => void;
+  restartStep: () => void;
   selectLesson: (lessonId: string) => void;
   nextStep: () => void;
   prevStep: () => void;
@@ -286,6 +287,21 @@ export const useGitStore = create<GitStore>()(
             redoStack: [],
             conflictDialogOpen: false,
           }),
+
+        restartStep: () => {
+          const { currentLessonId, currentStepIndex, terminalLogs } = get();
+          const step = findStep(currentLessonId, currentStepIndex);
+          if (!step) return;
+          commitChange(createStepState(currentLessonId, currentStepIndex), [
+            ...terminalLogs,
+            `Restarted step: ${step.title}`,
+          ]);
+          set({
+            isObjectiveSolved: false,
+            quizAnsweredIdx: null,
+            stepCommandLog: [],
+          });
+        },
 
         selectLesson: (lessonId) => {
           const store = get();
